@@ -1,0 +1,5 @@
+[functions.chat-proxy]
+verify_jwt = true
+
+[functions.verify-license]
+verify_jwt = true
