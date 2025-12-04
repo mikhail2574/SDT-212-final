@@ -1,11 +1,11 @@
 # Socratic Coach: Chrome Extension + Supabase + Gumroad
 
-This repo contains a production-ready Chrome Extension that turns any problem on the web into an interactive Socratic coaching session.
+This repo contains a Chrome Extension that turns any problem on the web into an interactive Socratic coaching session.
 
 ## Features
 
 - **Chrome Extension (MV3)** with side panel
-- Context menu: highlight text → “Solve with Socratic Coach”
+- Context menu: highlight text → "Solve with Socratic Coach"
 - React + Tailwind UI with markdown, code blocks and LaTeX
 - Supabase Edge Function `chat-proxy` calling OpenAI (Socratic prompt)
 - Free tier: 5 requests per user
