@@ -10,6 +10,11 @@ export type Message = {
 };
 
 type Mode = "hint" | "explain" | "solve";
+type SubscriptionStatus = "unknown" | "free" | "pro";
+type LicenseInfo = {
+  expiresAt: string | null;
+  plan: string | null;
+};
 
 type ChatStats = {
   totalRequests: number;
@@ -25,12 +30,64 @@ export const useChat = (initialMode: Mode = "hint") => {
   const [mode, setMode] = useState<Mode>(initialMode);
   const [stats, setStats] = useState<ChatStats>({ totalRequests: 0 });
   const [hasInitialized, setHasInitialized] = useState(false);
+  const [subscriptionStatus, setSubscriptionStatus] =
+    useState<SubscriptionStatus>("unknown");
+  const [licenseInfo, setLicenseInfo] = useState<LicenseInfo>({
+    expiresAt: null,
+    plan: null
+  });
+  const [usageCount, setUsageCount] = useState<number | null>(null);
+
+  const refreshSubscriptionStatus = async (existingSession?: {
+    access_token: string;
+    user: { id: string };
+  } | null) => {
+    try {
+      const session = existingSession ?? (await ensureAuthSession());
+      if (!session) {
+        setSubscriptionStatus("free");
+        setLicenseInfo({ expiresAt: null, plan: null });
+        setUsageCount(0);
+        return;
+      }
+
+      const { data, error } = await supabase
+        .from("profiles")
+        .select(
+          "subscription_status, gumroad_license_expires_at, gumroad_license_plan, usage_count"
+        )
+        .eq("id", session.user.id)
+        .maybeSingle();
+
+      if (error) {
+        throw error;
+      }
+
+      setSubscriptionStatus(
+        data?.subscription_status === "active" ? "pro" : "free"
+      );
+      setLicenseInfo({
+        expiresAt: data?.gumroad_license_expires_at ?? null,
+        plan: data?.gumroad_license_plan ?? null
+      });
+      setUsageCount(typeof data?.usage_count === "number" ? data.usage_count : 0);
+    } catch (err) {
+      console.warn("[SocraticCoach] Failed to refresh subscription", err);
+      setSubscriptionStatus((prev) => (prev === "pro" ? prev : "free"));
+      setLicenseInfo((prev) => prev);
+      setUsageCount((prev) => prev);
+    }
+  };
 
   // 1) Initial load: restore chat history + consume pending_problem
   useEffect(() => {
     const init = async () => {
       try {
-        await ensureAuthSession();
+        const session = await ensureAuthSession();
+
+        if (session) {
+          await refreshSubscriptionStatus(session);
+        }
 
         const storage = await chrome.storage.local.get([
           CHAT_STORAGE_KEY,
@@ -130,6 +187,9 @@ export const useChat = (initialMode: Mode = "hint") => {
 
         if (status === 402) {
           setShowPaywall(true);
+          setSubscriptionStatus("free");
+          setLicenseInfo({ expiresAt: null, plan: null });
+          setUsageCount(5);
           trackEvent("paywall_shown", { mode });
         }
         throw new Error(`chat-proxy failed (${status}): ${detail}`);
@@ -140,6 +200,10 @@ export const useChat = (initialMode: Mode = "hint") => {
       }
 
       setMessages((prev) => [...prev, { role: "assistant", content: data.reply }]);
+
+      if (subscriptionStatus !== "pro") {
+        setUsageCount((prev) => (prev ?? 0) + 1);
+      }
     } catch (err) {
       const message =
         err instanceof Error
@@ -215,6 +279,10 @@ export const useChat = (initialMode: Mode = "hint") => {
     mode,
     setMode,
     stats,
-    dismissPaywall
+    dismissPaywall,
+    subscriptionStatus,
+    refreshSubscriptionStatus,
+    licenseInfo,
+    usageCount
   };
 };

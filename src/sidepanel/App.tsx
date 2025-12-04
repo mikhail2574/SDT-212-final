@@ -14,12 +14,26 @@ const App: React.FC = () => {
     mode,
     setMode,
     stats,
-    dismissPaywall
+    dismissPaywall,
+    subscriptionStatus,
+    refreshSubscriptionStatus,
+    licenseInfo,
+    usageCount
   } = useChat();
 
   const [input, setInput] = React.useState("");
   const [isUpgradeModalOpen, setIsUpgradeModalOpen] = React.useState(false);
   const [showStats, setShowStats] = React.useState(false);
+  const planName = licenseInfo.plan ?? "Pro";
+  const expiryLabel = React.useMemo(() => {
+    if (!licenseInfo.expiresAt) return null;
+    const parsed = new Date(licenseInfo.expiresAt);
+    return Number.isNaN(parsed.getTime()) ? null : parsed.toLocaleDateString();
+  }, [licenseInfo.expiresAt]);
+  const freeRequestsLeft =
+    subscriptionStatus === "pro"
+      ? Infinity
+      : Math.max(5 - (usageCount ?? 0), 0);
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -28,7 +42,8 @@ const App: React.FC = () => {
     setInput("");
   };
 
-  const handleActivated = () => {
+  const handleActivated = async (_expiresAt?: string | null) => {
+    await refreshSubscriptionStatus();
     dismissPaywall();
     setIsUpgradeModalOpen(false);
   };
@@ -36,11 +51,28 @@ const App: React.FC = () => {
   return (
     <div className="h-screen flex flex-col bg-white text-gray-900">
       <header className="p-4 border-b border-gray-200 flex items-center justify-between bg-white shadow-sm">
-        <div>
-          <h1 className="font-bold text-lg text-gray-800">Socratic Coach 🦉</h1>
-          <p className="text-xs text-gray-500">
-            Highlight a problem → right-click → “Solve with Socratic Coach”
-          </p>
+        <div className="flex items-center gap-3 flex-wrap">
+          <div>
+            <h1 className="font-bold text-lg text-gray-800">Socratic Coach 🦉</h1>
+            <p className="text-xs text-gray-500">
+              Highlight a problem → right-click → “Solve with Socratic Coach”
+            </p>
+          </div>
+          <span
+            className={`text-[11px] px-3 py-1 rounded-full border shadow-sm ${
+              subscriptionStatus === "pro"
+                ? "bg-gradient-to-r from-green-50 to-emerald-50 text-green-700 border-green-200"
+                : "bg-gray-100 text-gray-600 border-gray-200"
+            }`}
+          >
+            {subscriptionStatus === "pro"
+              ? expiryLabel
+                ? `Pro • access until ${expiryLabel}`
+                : "Pro • lifetime access"
+              : subscriptionStatus === "unknown"
+                ? "Checking plan…"
+                : "Free plan"}
+          </span>
         </div>
 
         <div className="flex items-center gap-2">
@@ -68,6 +100,21 @@ const App: React.FC = () => {
           </button>
         </div>
       </header>
+
+      {subscriptionStatus !== "unknown" && subscriptionStatus !== "pro" && (
+        <div className="px-4 py-2 text-[11px] text-gray-600 bg-gray-50 border-b border-gray-200 flex items-center justify-between">
+          <span>
+            {`Free requests left: ${freeRequestsLeft}/5`}
+          </span>
+          <button
+            type="button"
+            onClick={() => setIsUpgradeModalOpen(true)}
+            className="text-blue-600 hover:underline"
+          >
+            Upgrade
+          </button>
+        </div>
+      )}
 
       <div className="flex-1 overflow-y-auto p-4 space-y-3">
         {messages.length === 0 && !isLoading && (
@@ -144,15 +191,17 @@ const App: React.FC = () => {
             <Send size={18} />
           </button>
         </div>
-        <div className="mt-1 flex justify-end">
-          <button
-            type="button"
-            onClick={() => setIsUpgradeModalOpen(true)}
-            className="text-[11px] text-gray-400 hover:text-gray-600"
-          >
-            Have a Pro license?
-          </button>
-        </div>
+        {subscriptionStatus !== "pro" && (
+          <div className="mt-1 flex justify-end">
+            <button
+              type="button"
+              onClick={() => setIsUpgradeModalOpen(true)}
+              className="text-[11px] text-gray-400 hover:text-gray-600"
+            >
+              Have a Pro license?
+            </button>
+          </div>
+        )}
       </form>
 
       <UpgradeModal

@@ -59,7 +59,9 @@ export const MessageBubble: React.FC<Props> = ({ role, content }) => {
     <div className={`flex w-full mb-3 ${isUser ? "justify-end" : "justify-start"}`}>
       <div
         className={`
-          relative max-w-[85%] px-3 py-2 rounded-lg text-sm leading-relaxed
+          relative max-w-[85%] px-3 py-2 rounded-lg text-sm leading-relaxed ${
+            isAssistant ? "pr-14" : ""
+          }
           ${
             isUser
               ? "bg-blue-600 text-white"

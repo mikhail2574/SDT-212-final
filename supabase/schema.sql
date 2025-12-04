@@ -3,6 +3,8 @@ create table if not exists public.profiles (
   subscription_status text not null default 'free',
   usage_count integer not null default 0,
   gumroad_license_key text,
+  gumroad_license_expires_at timestamptz,
+  gumroad_license_plan text,
   stripe_customer_id text,
   created_at timestamptz default now()
 );

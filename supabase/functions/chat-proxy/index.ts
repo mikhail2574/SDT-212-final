@@ -9,18 +9,24 @@ const SUPABASE_ANON_KEY =
   Deno.env.get("SUPABASE_ANON_KEY") ??
   Deno.env.get("LOCAL_SUPABASE_ANON_KEY") ??
   "";
+const SUPABASE_SERVICE_ROLE_KEY =
+  Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ??
+  Deno.env.get("LOCAL_SUPABASE_SERVICE_ROLE_KEY") ??
+  "";
 
-const SOCRATIC_SYSTEM_PROMPT = `
-You are a Socratic Tutor. Your goal is NOT to give the final answer, but to guide the student to find it themselves.
+type Mode = "hint" | "explain" | "solve";
 
-General rules:
-1. Always start by restating the problem very briefly.
-2. Ask a single, focused question that moves the student one step forward.
-3. If the student explicitly asks for the solution, politely refuse and instead ask about the first step.
-4. When code is provided, do not rewrite it entirely. Instead, point to specific lines and ask what they do.
-5. Use LaTeX ($...$) for math notation where helpful.
-6. Be concise and encouraging, like a good coach.
-`;
+const MODE_PROMPTS: Record<Mode, string> = {
+  hint: `
+You are a Socratic Tutor. Do NOT give the final answer. Restate the problem briefly, then ask a single focused question that moves the student forward. Use LaTeX ($...$) for math where helpful. Keep it concise and encouraging.
+`,
+  explain: `
+You are a clear tutor. Briefly restate the problem, then explain the key ideas and next steps the student should take. Provide short guidance and point to specific code/steps, but avoid giving the final numeric answer unless it is trivial.
+`,
+  solve: `
+You are a decisive problem solver. Provide the full solution directly, showing the key reasoning steps and the final answer. Be concise and actionable—no need to ask follow-up questions.
+`,
+};
 
 type Message = {
   role: "user" | "assistant" | "system";
@@ -43,6 +49,10 @@ serve(async (req) => {
       },
     },
   });
+  const serviceClient =
+    SUPABASE_SERVICE_ROLE_KEY && SUPABASE_SERVICE_ROLE_KEY.trim().length > 0
+      ? createClient(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY)
+      : supabaseClient;
 
   const {
     data: { user },
@@ -53,24 +63,38 @@ serve(async (req) => {
     return new Response("Unauthorized", { status: 401 });
   }
 
-  const { data: profile } =
-    (await supabaseClient
+  const { data: profileData, error: profileError } =
+    (await serviceClient
       .from("profiles")
       .select("subscription_status, usage_count")
       .eq("id", user.id)
       .maybeSingle()) ?? {};
 
-  if (!profile) {
-    await supabaseClient
-      .from("profiles")
-      .upsert({ id: user.id, subscription_status: "free", usage_count: 0 })
-      .eq("id", user.id);
+  if (profileError) {
+    console.error("profile fetch error", profileError);
+    return new Response("Internal error", { status: 500 });
   }
 
-  if (
-    profile?.subscription_status !== "active" &&
-    (profile?.usage_count ?? 0) >= 5
-  ) {
+  let profile = profileData;
+  if (!profile) {
+    const { data: newProfile, error: upsertError } = await serviceClient
+      .from("profiles")
+      .upsert({ id: user.id, subscription_status: "free", usage_count: 0 })
+      .eq("id", user.id)
+      .select("subscription_status, usage_count")
+      .single();
+
+    if (upsertError) {
+      console.error("profile upsert error", upsertError);
+      return new Response("Internal error", { status: 500 });
+    }
+    profile = newProfile;
+  }
+
+  const isPro = profile.subscription_status === "active";
+  const currentUsage = profile.usage_count ?? 0;
+
+  if (!isPro && currentUsage >= 5) {
     return new Response("Payment Required", { status: 402 });
   }
 
@@ -82,7 +106,10 @@ serve(async (req) => {
   }
 
   const messages = body.messages ?? [];
-  const mode = body.mode ?? "hint";
+  const requestedMode = (body.mode as Mode | undefined) ?? "hint";
+  const mode: Mode = ["hint", "explain", "solve"].includes(requestedMode)
+    ? requestedMode
+    : "hint";
 
   const startedAt = Date.now();
 
@@ -100,7 +127,7 @@ serve(async (req) => {
           messages: [
             {
               role: "system",
-              content: `${SOCRATIC_SYSTEM_PROMPT}\nCurrent mode: ${mode}.`,
+              content: MODE_PROMPTS[mode],
             },
             ...messages,
           ],
@@ -121,14 +148,32 @@ serve(async (req) => {
 
     const latencyMs = Date.now() - startedAt;
 
-    try {
-      await supabaseClient.rpc("increment_usage", { user_id: user.id });
-    } catch (e: any) {
-      console.error("increment_usage error", e);
+    if (!isPro) {
+      try {
+        const { error: rpcError } = await serviceClient.rpc("increment_usage", {
+          user_id: user.id,
+        });
+        if (rpcError) {
+          throw rpcError;
+        }
+      } catch (e: any) {
+        console.error("increment_usage error (fallback to update)", e);
+        try {
+          const { error: updateError } = await serviceClient
+            .from("profiles")
+            .update({ usage_count: currentUsage + 1 })
+            .eq("id", user.id);
+          if (updateError) {
+            console.error("usage_count update error", updateError);
+          }
+        } catch (updateErr: any) {
+          console.error("usage_count update threw", updateErr);
+        }
+      }
     }
 
     try {
-      await supabaseClient.from("ai_logs").insert({
+      await serviceClient.from("ai_logs").insert({
         user_id: user.id,
         mode,
         latency_ms: latencyMs,

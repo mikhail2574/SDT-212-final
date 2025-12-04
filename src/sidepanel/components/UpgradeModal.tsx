@@ -1,11 +1,11 @@
 import React, { useState } from "react";
-import { supabase } from "../../utils/supabase";
+import { ensureAuthSession, supabase } from "../../utils/supabase";
 import { trackEvent } from "../../utils/analytics";
 
 type UpgradeModalProps = {
   isOpen: boolean;
   onClose: () => void;
-  onActivated: () => void;
+  onActivated: (expiresAt?: string | null) => void | Promise<void>;
 };
 
 export const UpgradeModal: React.FC<UpgradeModalProps> = ({
@@ -41,21 +41,39 @@ export const UpgradeModal: React.FC<UpgradeModalProps> = ({
     setSuccess(false);
 
     try {
+      const session = await ensureAuthSession();
+      if (!session) {
+        throw new Error("Could not authenticate. Please reload the extension.");
+      }
+
       const { data, error } = await supabase.functions.invoke("verify-license", {
-        body: { licenseKey: trimmed }
+        body: { licenseKey: trimmed },
+        headers: {
+          Authorization: `Bearer ${session.access_token}`
+        }
       });
 
       if (error) {
-        throw error;
+        const status =
+          (error as { status?: number })?.status ??
+          (error as { context?: { status?: number } })?.context?.status;
+        const msg =
+          (error as { message?: string })?.message ??
+          (error as { name?: string })?.name ??
+          "Activation failed";
+        throw new Error(status ? `${msg} (status ${status})` : msg);
       }
 
       if (!data || !data.ok) {
-        throw new Error(data?.message ?? "Activation failed");
+        const serverMsg =
+          (data as { error?: string; message?: string })?.error ??
+          (data as { message?: string })?.message;
+        throw new Error(serverMsg ?? "Activation failed");
       }
 
       setSuccess(true);
       trackEvent("license_activated");
-      onActivated();
+      await onActivated((data as { expiresAt?: string | null })?.expiresAt);
     } catch (e: any) {
       console.error("Activation error", e);
       setError(e?.message ?? "Activation failed");
