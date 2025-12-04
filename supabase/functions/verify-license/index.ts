@@ -2,8 +2,12 @@
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 
-const SUPABASE_URL = Deno.env.get("LOCAL_SUPABASE_URL") ?? "";
-const SUPABASE_ANON_KEY = Deno.env.get("LOCAL_SUPABASE_ANON_KEY") ?? "";
+const SUPABASE_URL =
+  Deno.env.get("SUPABASE_URL") ?? Deno.env.get("LOCAL_SUPABASE_URL") ?? "";
+const SUPABASE_ANON_KEY =
+  Deno.env.get("SUPABASE_ANON_KEY") ??
+  Deno.env.get("LOCAL_SUPABASE_ANON_KEY") ??
+  "";
 // Default to the known Gumroad product permalink if env is missing to avoid 500s.
 const GUMROAD_PRODUCT_ID = Deno.env.get("GUMROAD_PRODUCT_ID") ?? "czfeom";
 
@@ -42,17 +46,21 @@ serve(async (req) => {
   }
 
   // Ensure profile exists
-  const { data: existingProfile } = await supabaseClient
-    .from("profiles")
-    .select("id")
-    .eq("id", user.id)
-    .maybeSingle();
-
-  if (!existingProfile) {
-    await supabaseClient
+  try {
+    const { data: existingProfile } = await supabaseClient
       .from("profiles")
-      .upsert({ id: user.id, subscription_status: "free", usage_count: 0 })
-      .eq("id", user.id);
+      .select("id")
+      .eq("id", user.id)
+      .maybeSingle();
+
+    if (!existingProfile) {
+      await supabaseClient
+        .from("profiles")
+        .upsert({ id: user.id, subscription_status: "free", usage_count: 0 })
+        .eq("id", user.id);
+    }
+  } catch (e: any) {
+    console.error("profiles upsert error", e);
   }
 
   const body = new URLSearchParams();
@@ -76,13 +84,17 @@ serve(async (req) => {
       });
     }
 
-    await supabaseClient
-      .from("profiles")
-      .update({
-        subscription_status: "active",
-        gumroad_license_key: licenseKey,
-      })
-      .eq("id", user.id);
+    try {
+      await supabaseClient
+        .from("profiles")
+        .update({
+          subscription_status: "active",
+          gumroad_license_key: licenseKey,
+        })
+        .eq("id", user.id);
+    } catch (e: any) {
+      console.error("profiles update error", e);
+    }
 
     return new Response(JSON.stringify({ ok: true }), {
       status: 200,
